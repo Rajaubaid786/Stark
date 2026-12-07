@@ -1,0 +1,6 @@
+{
+  "name": "Stark — Free Online PDF Tools & Document Studio",
+  "description": "Every tool you need to work with PDFs in one place. Merge, split, compress, convert, edit, sign, OCR, and secure PDFs directly in your browser with zero cloud uploads.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
