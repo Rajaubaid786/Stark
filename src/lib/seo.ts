@@ -45,6 +45,7 @@ export function applyPageSeo(settings: SiteSettings, tool?: ToolRecord | null, c
 
   document.title = title;
   setMetaTag('name', 'description', description);
+  setMetaTag('name', 'robots', customTitle === 'Admin Portal' ? 'noindex, nofollow' : 'index, follow');
   setMetaTag('property', 'og:site_name', settings.brand_name);
   setMetaTag('property', 'og:title', title);
   setMetaTag('property', 'og:description', description);

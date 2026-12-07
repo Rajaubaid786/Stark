@@ -6,6 +6,7 @@ import {
   Cpu,
   FileEdit,
   Globe,
+  KeyRound,
   LogOut,
   Menu,
   Palette,
@@ -258,6 +259,15 @@ export function AdminPortal() {
         <div className="border-t border-[var(--st-border)] p-4 text-xs">
           <p className="truncate font-semibold text-[var(--st-text)]">{user?.name}</p>
           <p className="truncate text-[var(--st-muted)]">{user?.email}</p>
+          <button
+            type="button"
+            onClick={() => setActiveTab('users')}
+            className="mt-2.5 inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold hover:underline"
+            style={{ color: 'var(--st-accent)' }}
+          >
+            <KeyRound size={12} />
+            <span>Change Password</span>
+          </button>
           <div className="mt-3 flex gap-2">
             <button
               type="button"
@@ -324,7 +334,7 @@ export function AdminPortal() {
                     setActiveTab(item.id);
                     setSidebarOpen(false);
                   }}
-                  className={`flex min-h-[42px] cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold ${
+                  className={`flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold ${
                     activeTab === item.id
                       ? 'bg-[var(--st-accent)] text-[var(--st-accent-fg)]'
                       : 'border border-[var(--st-border)] bg-[var(--st-surface-alt)] text-[var(--st-text)]'
@@ -334,6 +344,37 @@ export function AdminPortal() {
                   <span className="truncate">{item.label}</span>
                 </button>
               ))}
+            </div>
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--st-border)] pt-3 text-xs">
+              <div className="min-w-0">
+                <p className="truncate font-semibold text-[var(--st-text)]">{user?.name}</p>
+                <p className="truncate text-[var(--st-muted)]">{user?.email}</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('users');
+                    setSidebarOpen(false);
+                  }}
+                  className="st-btn-secondary inline-flex min-h-[38px] cursor-pointer items-center gap-1 px-3 py-1.5 text-xs font-semibold"
+                >
+                  <KeyRound size={13} />
+                  <span>Password</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setSidebarOpen(false);
+                    await logout();
+                    navigate('/');
+                  }}
+                  className="st-btn-secondary inline-flex min-h-[38px] cursor-pointer items-center gap-1 px-3 py-1.5 text-xs font-semibold"
+                >
+                  <LogOut size={13} />
+                  <span>Sign Out</span>
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -360,7 +401,7 @@ export function AdminPortal() {
                   },
                   {
                     label: 'Enabled Tools',
-                    value: `${analytics?.enabledTools ?? 0} / ${analytics?.totalTools ?? 32}`,
+                    value: `${analytics?.enabledTools ?? 0} / ${analytics?.totalTools ?? 50}`,
                     sub: 'Instant toggle ready',
                   },
                   {

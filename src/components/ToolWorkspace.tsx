@@ -244,6 +244,14 @@ export function ToolWorkspace({ tool }: { tool: ToolRecord }) {
     setExistingFormNames([]);
     setCompareResult(null);
     setSummaryRes(null);
+    setPdfMeta({
+      title: '',
+      author: '',
+      subject: '',
+      keywords: '',
+      creator: '',
+      producer: '',
+    });
     stopCamera();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tool.slug]);
@@ -424,9 +432,10 @@ export function ToolWorkspace({ tool }: { tool: ToolRecord }) {
           ctx.strokeStyle = '#CBD5E1';
           ctx.strokeRect(70, 230, 760, 420);
         }
-        const blob = await new Promise<Blob>((r) => canvas.toBlob((b) => r(b!), 'image/png'));
+        const mime = isPhotoTool ? 'image/png' : 'image/jpeg';
+        const blob = await new Promise<Blob>((r) => canvas.toBlob((b) => r(b!), mime, 0.92));
         const imgFile = new File([blob], isPhotoTool ? 'stark-sample-image.png' : 'stark-sample-scan.jpg', {
-          type: 'image/png',
+          type: mime,
         });
         setFiles((prev) => (isPhotoTool && engine === 'resize-image' ? [imgFile] : [...prev, imgFile]));
         toast('Generated a sample image in browser memory.', 'info');
@@ -926,6 +935,14 @@ export function ToolWorkspace({ tool }: { tool: ToolRecord }) {
                 setOutput(null);
                 setCompareResult(null);
                 setSummaryRes(null);
+                setPdfMeta({
+                  title: '',
+                  author: '',
+                  subject: '',
+                  keywords: '',
+                  creator: '',
+                  producer: '',
+                });
               }}
               className="cursor-pointer text-xs font-medium text-[var(--st-muted)] hover:text-red-600"
             >

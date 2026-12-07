@@ -196,8 +196,9 @@ export function VisualPageCanvas({
     }
   };
 
-  const handleRedactDown = (e: React.MouseEvent<HTMLDivElement>) => {
+  const handleRedactDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (mode !== 'redact-pdf') return;
+    e.currentTarget.setPointerCapture?.(e.pointerId);
     const rect = e.currentTarget.getBoundingClientRect();
     const pt = {
       x: Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)),
@@ -207,7 +208,7 @@ export function VisualPageCanvas({
     setDragCurrent(pt);
   };
 
-  const handleRedactMove = (e: React.MouseEvent<HTMLDivElement>) => {
+  const handleRedactMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!dragStart || mode !== 'redact-pdf') return;
     const rect = e.currentTarget.getBoundingClientRect();
     setDragCurrent({
@@ -506,10 +507,16 @@ export function VisualPageCanvas({
         <div className="rounded-lg border border-[var(--st-border)] bg-[var(--st-surface-alt)] p-3">
           <div
             onClick={handleStageClick}
-            onMouseDown={handleRedactDown}
-            onMouseMove={handleRedactMove}
-            onMouseUp={handleRedactUp}
-            className="relative mx-auto w-full max-w-[540px] select-none overflow-hidden rounded border border-[var(--st-border)] bg-white shadow-sm cursor-crosshair"
+            onPointerDown={handleRedactDown}
+            onPointerMove={handleRedactMove}
+            onPointerUp={handleRedactUp}
+            onPointerCancel={() => {
+              setDragStart(null);
+              setDragCurrent(null);
+            }}
+            className={`relative mx-auto w-full max-w-[540px] select-none overflow-hidden rounded border border-[var(--st-border)] bg-white shadow-sm cursor-crosshair ${
+              mode === 'redact-pdf' ? 'touch-none' : ''
+            }`}
           >
             <img
               src={currentThumb.dataUrl}

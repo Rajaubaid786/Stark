@@ -133,7 +133,7 @@ export function HomePage({ onOpenAuth }: { onOpenAuth: (tab?: 'login' | 'registe
   const future = cms.future_suites || {
     title: 'One hub built to grow beyond PDFs',
     subtitle: 'Stark Studio is engineered as a modular platform for all digital file tools.',
-    body: 'Start with 32 production PDF utilities today. As your traffic grows, activate Image editing, Video compression, and Audio suites right from your Admin Portal.',
+    body: 'Launch with 50 free PDF, Image, Media, and Web tools today—all running locally in the browser and toggleable from Stark Admin.',
     cta_label: 'Manage Tool Suites',
   };
 
@@ -180,8 +180,8 @@ export function HomePage({ onOpenAuth }: { onOpenAuth: (tab?: 'login' | 'registe
           </div>
         </div>
 
-        {/* Interactive Category Filter Controls */}
-        <div className="mt-8 flex flex-wrap items-center justify-center gap-1.5">
+        {/* Interactive Category Filter Controls (swipeable single row on mobile, centered wrap on desktop) */}
+        <div className="-mx-4 mt-8 flex flex-nowrap items-center gap-1.5 overflow-x-auto px-4 pb-2 sm:mx-0 sm:flex-wrap sm:justify-center sm:overflow-visible sm:px-0 sm:pb-0">
           {CATEGORIES.map((cat) => {
             const active = activeCategory === cat;
             return (
@@ -189,7 +189,7 @@ export function HomePage({ onOpenAuth }: { onOpenAuth: (tab?: 'login' | 'registe
                 key={cat}
                 type="button"
                 onClick={() => setActiveCategory(cat)}
-                className={`min-h-[40px] cursor-pointer rounded-[var(--st-radius)] px-3.5 py-2 text-sm font-medium whitespace-nowrap shrink-0 transition-colors ${
+                className={`min-h-[42px] cursor-pointer rounded-[var(--st-radius)] px-3.5 py-2 text-sm font-medium whitespace-nowrap shrink-0 transition-colors ${
                   active
                     ? 'bg-[var(--st-accent)] text-[var(--st-accent-fg)]'
                     : 'border border-[var(--st-border)] bg-[var(--st-surface)] text-[var(--st-text)] hover:bg-[var(--st-surface-alt)]'

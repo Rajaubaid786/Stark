@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express, { type NextFunction, type Request, type Response } from 'express';
+import fs from 'node:fs';
 import path from 'node:path';
 import { GoogleGenAI } from '@google/genai';
 import {
@@ -321,6 +322,55 @@ app.post('/api/auth/logout', (req: AuthedRequest, res) => {
     deleteSession(req.token);
   }
   res.json({ ok: true });
+});
+
+app.post('/api/auth/change-password', rateLimit(15), (req: AuthedRequest, res) => {
+  if (!req.user) {
+    return res.status(401).json({ error: 'You must be signed in to change your password.' });
+  }
+
+  const currentPassword = typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
+  const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+
+  if (!currentPassword) {
+    return res.status(400).json({ error: 'Current password is required.' });
+  }
+  if (newPassword.length < 8) {
+    return res.status(400).json({ error: 'New password must be at least 8 characters long.' });
+  }
+  if (newPassword === currentPassword) {
+    return res.status(400).json({ error: 'New password must be different from your current password.' });
+  }
+
+  const row = db
+    .prepare('SELECT id, email, role, password_hash, password_salt FROM users WHERE id = ?')
+    .get(req.user.id) as
+    | { id: number; email: string; role: string; password_hash: string; password_salt: string }
+    | undefined;
+
+  if (!row) {
+    return res.status(404).json({ error: 'Account not found.' });
+  }
+
+  const envPass = (process.env.ADMIN_INITIAL_PASSWORD || '').trim();
+  const matchesStored = verifyPassword(currentPassword, row.password_hash, row.password_salt);
+  const matchesEnvOverride =
+    row.role === 'super_admin' && envPass.length > 0 && safeTimingCompare(currentPassword, envPass);
+
+  if (!matchesStored && !matchesEnvOverride) {
+    return res.status(401).json({ error: 'Current password is incorrect.' });
+  }
+
+  const { hash, salt } = hashPassword(newPassword);
+  db.prepare('UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?').run(hash, salt, row.id);
+
+  // Revoke any other active sessions for this user while keeping the current session signed in
+  if (req.token) {
+    db.prepare('DELETE FROM sessions WHERE user_id = ? AND token != ?').run(row.id, req.token);
+  }
+
+  logAudit(row.email, 'PASSWORD_CHANGED', 'auth', 'Account password updated and other sessions revoked.');
+  return res.json({ ok: true, message: 'Password updated successfully.' });
 });
 
 // Optional server-side Gemini endpoint (code-first by default; gated by Admin ai_enabled toggle)
@@ -702,9 +752,193 @@ app.patch('/api/admin/users/:id', requireAdmin, (req: AuthedRequest, res) => {
   res.json({ users });
 });
 
+app.post('/api/admin/users/:id/reset-password', requireAdmin, rateLimit(20), (req: AuthedRequest, res) => {
+  if (!['super_admin', 'admin'].includes(req.user!.role)) {
+    return res.status(403).json({ error: 'Only administrators can reset passwords.' });
+  }
+  const id = Number(req.params.id);
+  const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+  if (newPassword.length < 8) {
+    return res.status(400).json({ error: 'New password must be at least 8 characters long.' });
+  }
+
+  const target = db
+    .prepare('SELECT id, email, role FROM users WHERE id = ?')
+    .get(id) as { id: number; email: string; role: string } | undefined;
+
+  if (!target) {
+    return res.status(404).json({ error: 'User not found.' });
+  }
+  if (target.role === 'super_admin' && req.user!.role !== 'super_admin') {
+    return res.status(403).json({ error: 'Only a Super Admin can reset another Super Admin password.' });
+  }
+
+  const { hash, salt } = hashPassword(newPassword);
+  db.prepare('UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?').run(hash, salt, target.id);
+
+  // Revoke active sessions for the reset user (preserve current admin token if resetting self)
+  if (target.id === req.user!.id && req.token) {
+    db.prepare('DELETE FROM sessions WHERE user_id = ? AND token != ?').run(target.id, req.token);
+  } else {
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(target.id);
+  }
+
+  logAudit(req.user!.email, 'USER_PASSWORD_RESET', target.email, 'Administrator reset account password.');
+  return res.json({ ok: true, message: `Password reset for ${target.email}.` });
+});
+
 app.get('/api/admin/audit', requireAdmin, (_req, res) => {
   res.json({ auditLogs: listAuditLogs(100) });
 });
+
+// ======================== SERVER-SIDE SEO META & JSON-LD INJECTION ========================
+
+function escapeHtml(str: string): string {
+  return str
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+function serializeJsonLd(data: unknown): string {
+  return JSON.stringify(data)
+    .replaceAll('<', '\\u003c')
+    .replaceAll('>', '\\u003e')
+    .replaceAll('&', '\\u0026');
+}
+
+function buildSeoHtmlResponse(template: string, req: Request): { html: string; status: number } {
+  const settings = getSettings();
+  const origin = (process.env.APP_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
+  const cleanPath = req.path === '/' ? '' : req.path.replace(/\/+$/, '');
+  const canonical = `${origin}${cleanPath || '/'}`;
+
+  let title = settings.global_seo_title || `${settings.brand_name} — Free Online PDF Tools & Document Studio`;
+  let description =
+    settings.global_seo_description ||
+    'Every tool you need to work with PDFs, images, media, and web utilities locally in your browser.';
+  let robots = 'index, follow';
+  let status = 200;
+  let noscriptBlock = '';
+  let jsonLd: unknown = {
+    '@context': 'https://schema.org',
+    '@type': 'WebApplication',
+    name: settings.brand_name,
+    url: canonical,
+    applicationCategory: 'BusinessApplication',
+    operatingSystem: 'All',
+    description,
+    offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+  };
+
+  const toolMatch = req.path.match(/^\/tool\/([a-z0-9-]+)\/?$/i);
+  const isAdminRoute = req.path === '/admin' || req.path.startsWith('/admin/');
+
+  if (isAdminRoute) {
+    title = `Admin Portal | ${settings.brand_name}`;
+    description = `Centralized administration portal for ${settings.brand_name}.`;
+    robots = 'noindex, nofollow';
+  } else if (toolMatch) {
+    const slug = toolMatch[1].toLowerCase();
+    const row = db
+      .prepare('SELECT * FROM tools WHERE slug = ? AND is_enabled = 1')
+      .get(slug) as Record<string, unknown> | undefined;
+
+    if (row) {
+      const tool = mapToolRow(row);
+      title = tool.seo_title || `${tool.name} Online Free | ${settings.brand_name}`;
+      description = tool.seo_description || tool.description;
+      const graph: unknown[] = [
+        {
+          '@context': 'https://schema.org',
+          '@type': 'WebApplication',
+          name: `${tool.name} — ${settings.brand_name}`,
+          url: canonical,
+          applicationCategory: 'BusinessApplication',
+          operatingSystem: 'All',
+          description,
+          offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+        },
+      ];
+      if (tool.howto_steps.length > 0) {
+        graph.push({
+          '@context': 'https://schema.org',
+          '@type': 'HowTo',
+          name: `How to use ${tool.name} on ${settings.brand_name}`,
+          step: tool.howto_steps.map((s, idx) => ({
+            '@type': 'HowToStep',
+            position: idx + 1,
+            name: s.title,
+            text: s.detail,
+          })),
+        });
+      }
+      if (tool.faqs.length > 0) {
+        graph.push({
+          '@context': 'https://schema.org',
+          '@type': 'FAQPage',
+          mainEntity: tool.faqs.map((f) => ({
+            '@type': 'Question',
+            name: f.question,
+            acceptedAnswer: { '@type': 'Answer', text: f.answer },
+          })),
+        });
+      }
+      jsonLd = graph;
+
+      const stepsHtml = tool.howto_steps
+        .map((s) => `<li><strong>${escapeHtml(s.title)}</strong>: ${escapeHtml(s.detail)}</li>`)
+        .join('');
+      const faqsHtml = tool.faqs
+        .map((f) => `<h3>${escapeHtml(f.question)}</h3><p>${escapeHtml(f.answer)}</p>`)
+        .join('');
+      noscriptBlock = `<noscript><main><h1>${escapeHtml(tool.name)}</h1><p>${escapeHtml(tool.description)}</p><ol>${stepsHtml}</ol>${faqsHtml}</main></noscript>`;
+    } else {
+      title = `Tool Not Found | ${settings.brand_name}`;
+      description = 'This tool is currently unavailable or disabled.';
+      robots = 'noindex, nofollow';
+      status = 404;
+    }
+  } else {
+    const enabledTools = listTools(false);
+    const linksHtml = enabledTools
+      .map((t) => `<li><a href="/tool/${escapeHtml(t.slug)}">${escapeHtml(t.name)}</a> — ${escapeHtml(t.description)}</li>`)
+      .join('');
+    noscriptBlock = `<noscript><main><h1>${escapeHtml(title)}</h1><p>${escapeHtml(description)}</p><ul>${linksHtml}</ul></main></noscript>`;
+  }
+
+  const seoHeadBlock = [
+    `<title>${escapeHtml(title)}</title>`,
+    `<meta name="description" content="${escapeHtml(description)}" />`,
+    `<meta name="robots" content="${escapeHtml(robots)}" />`,
+    `<link rel="canonical" href="${escapeHtml(canonical)}" />`,
+    `<meta property="og:type" content="website" />`,
+    `<meta property="og:site_name" content="${escapeHtml(settings.brand_name)}" />`,
+    `<meta property="og:url" content="${escapeHtml(canonical)}" />`,
+    `<meta property="og:title" content="${escapeHtml(title)}" />`,
+    `<meta property="og:description" content="${escapeHtml(description)}" />`,
+    `<meta name="twitter:card" content="summary_large_image" />`,
+    `<meta name="twitter:title" content="${escapeHtml(title)}" />`,
+    `<meta name="twitter:description" content="${escapeHtml(description)}" />`,
+    `<script id="stark-jsonld" type="application/ld+json">${serializeJsonLd(jsonLd)}</script>`,
+  ].join('\n    ');
+
+  let html = template
+    .replace(/<title>[\s\S]*?<\/title>/i, '')
+    .replace(/<meta\s+name="(?:description|robots|twitter:[^"]+)"[^>]*\/?>/gi, '')
+    .replace(/<meta\s+property="og:[^"]+"[^>]*\/?>/gi, '')
+    .replace(/<link\s+rel="canonical"[^>]*\/?>/gi, '')
+    .replace(/<script\s+id="stark-jsonld"[\s\S]*?<\/script>/i, '');
+
+  html = html.replace('</head>', `    ${seoHeadBlock}\n  </head>`);
+  if (noscriptBlock) {
+    html = html.replace('<div id="root"></div>', `<div id="root"></div>\n    ${noscriptBlock}`);
+  }
+
+  return { html, status };
+}
 
 // ======================== VITE / STATIC HOSTING ========================
 
@@ -713,14 +947,39 @@ async function startServer() {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
-      appType: 'spa',
+      appType: 'custom',
     });
     app.use(vite.middlewares);
+
+    app.use(async (req, res, next) => {
+      if (req.method !== 'GET' || req.path.startsWith('/api/')) {
+        return next();
+      }
+      // Let actual static asset requests 404 normally instead of returning HTML
+      if (/\.[a-zA-Z0-9]{2,6}$/.test(req.path)) {
+        return next();
+      }
+      try {
+        const indexPath = path.resolve(process.cwd(), 'index.html');
+        const template = fs.readFileSync(indexPath, 'utf-8');
+        const { html, status } = buildSeoHtmlResponse(template, req);
+        const transformed = await vite.transformIndexHtml(req.originalUrl, html);
+        res.status(status).set({ 'Content-Type': 'text/html; charset=utf-8' }).end(transformed);
+      } catch (err) {
+        vite.ssrFixStacktrace(err as Error);
+        next(err);
+      }
+    });
   } else {
     const distPath = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+    app.use(express.static(distPath, { index: false }));
+    app.get('*', (req, res, next) => {
+      if (req.path.startsWith('/api/') || /\.[a-zA-Z0-9]{2,6}$/.test(req.path)) {
+        return next();
+      }
+      const template = fs.readFileSync(path.join(distPath, 'index.html'), 'utf-8');
+      const { html, status } = buildSeoHtmlResponse(template, req);
+      res.status(status).set({ 'Content-Type': 'text/html; charset=utf-8' }).end(html);
     });
   }
 
